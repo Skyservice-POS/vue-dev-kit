@@ -9,16 +9,25 @@ import SkyFilterDropdown from '@/shared/ui/SkyFilterDropdown/SkyFilterDropdown.v
  *
  * Компонент нічого не завантажує — лише повідомляє, що обрали. Список сторінок
  * рахуємо самі з `total` і `pageSize`: в адмінці його готує бекенд (`json.links`),
- * а наші ендпоінти віддають лише загальну кількість.
+ * а наші ендпоінти віддають лише загальну кількість. Курсорні джерела (Prom тощо)
+ * загальної кількості не знають — для них є `pageCount`, що має пріоритет.
  */
 const props = withDefaults(
   defineProps<{
-    /** Скільки всього записів у вибірці (не на сторінці). */
-    total: number;
+    /**
+     * Скільки всього записів у вибірці (не на сторінці). Можна не передавати,
+     * якщо задано `pageCount`.
+     */
+    total?: number;
     /** Поточна сторінка, з одиниці. */
     page: number;
     pageSize: number;
-    /** Варіанти для селектора; лишаються тільки менші за `total`. */
+    /**
+     * Кількість сторінок напряму — для курсорної пагінації, де `total` невідомий.
+     * Якщо задано, має пріоритет над `total / pageSize`.
+     */
+    pageCount?: number;
+    /** Варіанти для селектора; показуються всі, незалежно від `total`. */
     pageSizeOptions?: number[];
     /**
      * Підпис пункту «показати все». Отримує кількість: `(n) => `Усі ${n}``.
@@ -31,6 +40,8 @@ const props = withDefaults(
     disabled?: boolean;
   }>(),
   {
+    total: 0,
+    pageCount: undefined,
     pageSizeOptions: () => [5, 10, 25, 50, 100, 200, 500, 750, 1000],
     allLabel: undefined,
     allLimit: 1000,
@@ -55,7 +66,15 @@ const MENU_VARS = {
   '--sky-filter-panel-shadow': 'none',
 };
 
-const pageCount = computed(() => Math.max(1, Math.ceil(props.total / Math.max(1, props.pageSize))));
+/** Номер останньої сторінки: явний `pageCount`, інакше — з `total` і `pageSize`. */
+const lastPage = computed(() =>
+  Math.max(
+    1,
+    props.pageCount != null
+      ? Math.floor(props.pageCount)
+      : Math.ceil(props.total / Math.max(1, props.pageSize)),
+  ),
+);
 
 /** Чи пропонуємо пункт «показати все». */
 const hasAll = computed(() => !!props.allLabel && props.total > 0 && props.total <= props.allLimit);
@@ -68,12 +87,16 @@ const selectValue = computed(() =>
   hasAll.value && props.pageSize >= props.total ? props.total : props.pageSize,
 );
 
-/** Пункти менші за `total` — «100 на сторінці» для 40 записів сенсу не має. */
+/**
+ * Усі варіанти, без відсіву за `total`. Раніше лишались тільки менші за нього, і
+ * після вибору розміру, більшого за вибірку, список схлопувався до одного пункту —
+ * селектор зникав, і повернути менший розмір було нічим.
+ */
 const sizeOptions = computed(() => {
-  const fitting = props.pageSizeOptions.filter((n) => n < props.total);
-  if (hasAll.value) fitting.push(props.total);
-  if (!fitting.includes(selectValue.value)) fitting.push(selectValue.value);
-  return [...new Set(fitting)].sort((a, b) => a - b);
+  const options = [...props.pageSizeOptions];
+  if (hasAll.value) options.push(props.total);
+  options.push(selectValue.value);
+  return [...new Set(options)].sort((a, b) => a - b);
 });
 
 const sizeLabel = (n: number): string =>
@@ -122,10 +145,10 @@ function layout(page: number, last: number, span: number, max: number): (number 
   return best;
 }
 
-const pages = computed(() => layout(props.page, pageCount.value, props.siblings, slots.value));
+const pages = computed(() => layout(props.page, lastPage.value, props.siblings, slots.value));
 
 /** Найменший осмислений бюджет: перша, поточна з сусідами, остання і дві «…». */
-const minSlots = computed(() => layout(props.page, pageCount.value, props.siblings, 0).length);
+const minSlots = computed(() => layout(props.page, lastPage.value, props.siblings, 0).length);
 
 const root = ref<HTMLElement | null>(null);
 let fitRun = 0;
@@ -143,7 +166,7 @@ async function fit(): Promise<void> {
   const run = ++fitRun;
   // Пункт не вужчий за ~20px, тож більше за ширину/20 перевіряти марно.
   let lo = minSlots.value;
-  let hi = Math.max(lo, Math.min(pageCount.value, Math.floor(el.clientWidth / 20)));
+  let hi = Math.max(lo, Math.min(lastPage.value, Math.floor(el.clientWidth / 20)));
   while (lo < hi) {
     const mid = Math.ceil((lo + hi) / 2);
     slots.value = mid;
@@ -156,26 +179,16 @@ async function fit(): Promise<void> {
 }
 
 // Ширина кореня від вмісту не залежить (flex: 1, min-width: 0), тож зміна
-// бюджету спостерігача не смикає — лише справжня зміна місця. Корінь під
-// `v-if`, тож стежимо за самим ref, а не чіпляємось раз у onMounted.
+// бюджету спостерігача не смикає — лише справжня зміна місця.
 let observer: ResizeObserver | null = null;
 onMounted(() => {
-  if (typeof ResizeObserver === 'undefined') return;
+  if (typeof ResizeObserver === 'undefined' || !root.value) return;
   observer = new ResizeObserver(() => void fit());
-  watch(
-    root,
-    (el, old) => {
-      if (old) observer?.unobserve(old);
-      if (el) observer?.observe(el);
-    },
-    { immediate: true },
-  );
+  observer.observe(root.value);
 });
 onBeforeUnmount(() => observer?.disconnect());
 
-watch(() => [props.page, pageCount.value, props.siblings], () => void fit(), { flush: 'post' });
-
-const visible = computed(() => pageCount.value > 1 || sizeOptions.value.length > 1);
+watch(() => [props.page, lastPage.value, props.siblings], () => void fit(), { flush: 'post' });
 
 function goTo(page: number): void {
   if (props.disabled || page === props.page) return;
@@ -189,7 +202,7 @@ function pick(size: number, close: () => void): void {
 </script>
 
 <template>
-  <div v-if="visible" ref="root" class="sky-pagination">
+  <div ref="root" class="sky-pagination">
     <SkyFilterDropdown
       v-if="sizeOptions.length > 1"
       class="sky-pagination__size"
@@ -215,7 +228,7 @@ function pick(size: number, close: () => void): void {
       </template>
     </SkyFilterDropdown>
 
-    <template v-for="(p, i) in pageCount > 1 ? pages : []">
+    <template v-for="(p, i) in pages">
       <button
         v-if="p !== '…'"
         :key="`p${p}`"
