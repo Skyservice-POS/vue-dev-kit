@@ -9,6 +9,9 @@ const total = 1247
 const smallPage = ref(1)
 const smallSize = ref(50)
 
+const cursorPage = ref(1)
+const cursorPages = 6
+
 function onSize(n) {
   pageSize.value = n
   page.value = 1 // інакше можна опинитись за межами нової кількості сторінок
@@ -27,7 +30,7 @@ function onSize(n) {
     <span class="vdk-demo-out">сторінка {{ page }} · по {{ pageSize }} · всього {{ total }}</span>
   </Demo>
 
-  <Demo title="Мало записів: номерів немає, лишається лише вибір кількості" column>
+  <Demo title="Мало записів: одна сторінка, у селекторі — всі розміри" column>
     <SkyPagination
       :total="8"
       :page="smallPage"
@@ -37,5 +40,16 @@ function onSize(n) {
       @update:page-size="smallSize = $event; smallPage = 1"
     />
     <span class="vdk-demo-out">сторінка {{ smallPage }} · по {{ smallSize }} · всього 8</span>
+  </Demo>
+
+  <Demo title="Курсорна пагінація: pageCount без total" column>
+    <SkyPagination
+      :page-count="cursorPages"
+      :page="cursorPage"
+      :page-size="25"
+      :page-size-options="[25]"
+      @update:page="cursorPage = $event"
+    />
+    <span class="vdk-demo-out">сторінка {{ cursorPage }} з {{ cursorPages }}</span>
   </Demo>
 </template>

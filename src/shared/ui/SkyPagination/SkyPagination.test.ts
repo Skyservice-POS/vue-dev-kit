@@ -95,3 +95,60 @@ describe('SkyPagination — fitting page numbers to the width', () => {
     expect(items(wrapper)).toEqual(['1', '2', '3', '4', '…', '29', '30', '31', '…', '47']);
   });
 });
+
+describe('SkyPagination — page count and size options', () => {
+  const pageNumbers = (wrapper: ReturnType<typeof mount>) =>
+    wrapper.findAll('.sky-pagination__page').map((b) => b.text());
+
+  const sizeMenu = async (wrapper: ReturnType<typeof mount>) => {
+    await wrapper.find('.sky-pagination__size-btn').trigger('click');
+    await flushPromises();
+    return [...document.body.querySelectorAll('.sky-pagination__item-btn')].map((b) => b.textContent!.trim());
+  };
+
+  beforeEach(() => {
+    width = 20 * ITEM;
+  });
+
+  afterEach(() => {
+    document.body.innerHTML = '';
+  });
+
+  it('shows the page number even when there is only one page', async () => {
+    const wrapper = mount(SkyPagination, { props: { total: 8, page: 1, pageSize: 25 } });
+    await flushPromises();
+    expect(pageNumbers(wrapper)).toEqual(['1']);
+  });
+
+  it('keeps every page size option, even ones larger than total', async () => {
+    const wrapper = mount(SkyPagination, {
+      props: { total: 40, page: 1, pageSize: 100, pageSizeOptions: [10, 25, 50, 100] },
+      attachTo: document.body,
+    });
+    await flushPromises();
+    expect(await sizeMenu(wrapper)).toEqual(['10', '25', '50', '100']);
+    wrapper.unmount();
+  });
+
+  it('adds the "all" item without dropping the larger sizes', async () => {
+    const wrapper = mount(SkyPagination, {
+      props: { total: 40, page: 1, pageSize: 10, pageSizeOptions: [10, 50], allLabel: (n: number) => `Усі ${n}` },
+      attachTo: document.body,
+    });
+    await flushPromises();
+    expect(await sizeMenu(wrapper)).toEqual(['10', 'Усі 40', '50']);
+    wrapper.unmount();
+  });
+
+  it('pageCount sets the number of pages without total', async () => {
+    const wrapper = mount(SkyPagination, { props: { pageCount: 4, page: 2, pageSize: 25 } });
+    await flushPromises();
+    expect(pageNumbers(wrapper)).toEqual(['1', '2', '3', '4']);
+  });
+
+  it('pageCount takes priority over total / pageSize', async () => {
+    const wrapper = mount(SkyPagination, { props: { total: 1000, pageCount: 3, page: 1, pageSize: 10 } });
+    await flushPromises();
+    expect(pageNumbers(wrapper)).toEqual(['1', '2', '3']);
+  });
+});
